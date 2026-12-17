@@ -1,0 +1,7 @@
+- id: firstglance
+  name: firstglance (README and community files)
+  description: Fail the commit when the README links to missing files, installs the wrong package, and other errors.
+  entry: firstglance scan --fail-on error --no-color
+  language: python
+  pass_filenames: false
+  files: (?i)(^|/)(readme[^/]*|license[^/]*|licence[^/]*|copying[^/]*|contributing[^/]*|security[^/]*|code_of_conduct[^/]*|changelog[^/]*|package\.json|pyproject\.toml|cargo\.toml|setup\.cfg|composer\.json|makefile|justfile|\.firstglance\.toml)$

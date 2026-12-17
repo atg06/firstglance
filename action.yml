@@ -1,0 +1,185 @@
+name: firstglance
+description: See your repository the way a first-time visitor does. Scores README accuracy, docs and community files, and writes the report to the job summary.
+author: atg06
+branding:
+  icon: eye
+  color: blue
+
+inputs:
+  path:
+    description: Directory to scan.
+    default: "."
+  fail-under:
+    description: Fail the step when the score is below this number (0-100). Empty = never fail on score.
+    default: ""
+  fail-on:
+    description: Fail the step on any finding of this severity or worse (error, warning, info). Empty = off.
+    default: ""
+  online:
+    description: Also check external links and GitHub repository metadata (description, topics, releases).
+    default: "false"
+  sarif:
+    description: Optional path for a SARIF file (upload it with github/codeql-action/upload-sarif).
+    default: ""
+  args:
+    description: Extra command line arguments, e.g. "--disable FG303".
+    default: ""
+  baseline:
+    description: >-
+      Git ref to compare against (shows the score difference and new/fixed findings). Empty = on pull_request events
+      the base branch (origin/<base>) is used; fetching it needs a repository checkout, and the base commit is fetched
+      with `git fetch --depth=1`, so a shallow checkout (the actions/checkout default fetch-depth: 1) is enough, while
+      an explicit ref such as a tag or older commit needs fetch-depth: 0. If the base cannot be fetched the baseline is skipped.
+    default: ""
+  fail-on-regression:
+    description: With a baseline, fail the step when the score dropped or a new error-level finding appeared (true/false).
+    default: "false"
+  comment:
+    description: >-
+      On pull_request events, post the Markdown report as one sticky pull request comment (an existing comment marked
+      with <!-- firstglance-report --> is updated instead of adding a new one). Needs `permissions: pull-requests: write`
+      for GITHUB_TOKEN; on failure (for example forks without write access) only a warning is printed.
+    default: "false"
+  python-version:
+    description: Python used to run firstglance.
+    default: "3.12"
+
+outputs:
+  score:
+    description: Score from 0 to 100.
+    value: ${{ steps.scan.outputs.score }}
+  grade:
+    description: Letter grade (A-F).
+    value: ${{ steps.scan.outputs.grade }}
+  delta:
+    description: Score change against the baseline (for example -3, 0, 5). Empty when no baseline was used.
+    value: ${{ steps.scan.outputs.delta }}
+
+runs:
+  using: composite
+  steps:
+    - id: py
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+        update-environment: false
+    - name: Install firstglance
+      shell: bash
+      env:
+        PY_BIN: ${{ steps.py.outputs.python-path }}
+      run: |
+        "$PY_BIN" -m venv "$RUNNER_TEMP/fg"
+        if [ -x "$RUNNER_TEMP/fg/Scripts/python.exe" ]; then
+          FG_PY="$RUNNER_TEMP/fg/Scripts/python.exe"
+        else
+          FG_PY="$RUNNER_TEMP/fg/bin/python"
+        fi
+        "$FG_PY" -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH"
+        echo "FG_PY=$FG_PY" >> "$GITHUB_ENV"
+    - name: Run firstglance
+      id: scan
+      shell: bash
+      env:
+        FG_PATH: ${{ inputs.path }}
+        FG_FAIL_UNDER: ${{ inputs.fail-under }}
+        FG_FAIL_ON: ${{ inputs.fail-on }}
+        FG_ONLINE: ${{ inputs.online }}
+        FG_SARIF: ${{ inputs.sarif }}
+        FG_ARGS: ${{ inputs.args }}
+        FG_BASELINE: ${{ inputs.baseline }}
+        FG_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+        FG_COMMENT: ${{ inputs.comment }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        args=("$FG_PATH" -o "$RUNNER_TEMP/firstglance.json")
+        baseline="$FG_BASELINE"
+        if [ -z "$baseline" ] && [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ -n "$GITHUB_BASE_REF" ]; then
+          if (cd "$FG_PATH" && git fetch --quiet --depth=1 origin "+refs/heads/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF"); then
+            baseline="origin/$GITHUB_BASE_REF"
+          else
+            echo "::warning::firstglance: could not fetch base branch '$GITHUB_BASE_REF' (use actions/checkout with fetch-depth: 0); skipping the baseline comparison"
+          fi
+        fi
+        if [ -n "$baseline" ]; then
+          args+=(--baseline "$baseline")
+          fail_reg="$(printf '%s' "$FG_FAIL_ON_REGRESSION" | tr '[:upper:]' '[:lower:]')"
+          [ "$fail_reg" = "true" ] && args+=(--fail-on-regression)
+        fi
+        comment="$(printf '%s' "$FG_COMMENT" | tr '[:upper:]' '[:lower:]')"
+        [ "$comment" = "true" ] && args+=(-o "$RUNNER_TEMP/firstglance.md")
+        [ -n "$FG_FAIL_UNDER" ] && args+=(--fail-under "$FG_FAIL_UNDER")
+        [ -n "$FG_FAIL_ON" ] && args+=(--fail-on "$FG_FAIL_ON")
+        online="$(printf '%s' "$FG_ONLINE" | tr '[:upper:]' '[:lower:]')"
+        [ "$online" = "true" ] && args+=(--online)
+        [ -n "$FG_SARIF" ] && args+=(-o "$FG_SARIF")
+        if [ -n "$FG_ARGS" ]; then
+          read -r -a extra <<< "$FG_ARGS"
+          args+=("${extra[@]}")
+        fi
+        set +e
+        "$FG_PY" -m firstglance scan "${args[@]}"
+        rc=$?
+        set -e
+        "$FG_PY" - "$RUNNER_TEMP/firstglance.json" <<'PY'
+        import json, os, sys
+        try:
+            data = json.load(open(sys.argv[1], encoding="utf-8"))
+        except (OSError, ValueError):
+            sys.exit(0)
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+            fh.write(f"score={data['score']}\ngrade={data['grade']}\n")
+            if isinstance(data.get("baseline"), dict):
+                fh.write(f"delta={data['baseline']['delta']}\n")
+        PY
+        exit $rc
+    - name: Comment on pull request
+      if: ${{ always() && inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        FG_PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        report="$RUNNER_TEMP/firstglance.md"
+        api="${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY"
+        marker='<!-- firstglance-report -->'
+        post_comment() {
+          [ -f "$report" ] || { echo "no report to post"; return 1; }
+          local page id="" body="$RUNNER_TEMP/firstglance-comment.json" list="$RUNNER_TEMP/firstglance-comments.json"
+          "$FG_PY" - "$report" "$body" "$marker" <<'PY' || return 1
+        import json, sys
+        LIMIT = 60000  # GitHub rejects comment bodies over 65536 characters
+        NOTE = "\n\n_report truncated; see the job summary_\n"
+        text = open(sys.argv[1], encoding="utf-8").read()
+        body = sys.argv[3] + "\n" + text
+        if len(body) > LIMIT:
+            body = body[: LIMIT - len(NOTE)] + NOTE
+        with open(sys.argv[2], "w", encoding="utf-8") as fh:
+            json.dump({"body": body}, fh)
+        PY
+          for page in 1 2 3 4 5 6 7 8 9 10; do
+            curl -sS -f -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+              -o "$list" "$api/issues/$FG_PR_NUMBER/comments?per_page=100&page=$page" || return 1
+            id="$("$FG_PY" - "$list" "$marker" <<'PY'
+        import json, sys
+        items = json.load(open(sys.argv[1], encoding="utf-8"))
+        # Only our own sticky comment: written by a bot and starting with the marker.
+        for c in items:
+            if (c.get("user") or {}).get("type") == "Bot" and (c.get("body") or "").startswith(sys.argv[2]):
+                print(c["id"])
+                sys.exit(0)
+        if len(items) < 100:
+            print("end")
+        PY
+            )" || return 1
+            [ -n "$id" ] && break
+          done
+          if [ -n "$id" ] && [ "$id" != "end" ]; then
+            curl -sS -f -X PATCH -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+              --data-binary "@$body" "$api/issues/comments/$id" > /dev/null || return 1
+          else
+            curl -sS -f -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+              --data-binary "@$body" "$api/issues/$FG_PR_NUMBER/comments" > /dev/null || return 1
+          fi
+        }
+        post_comment || echo "::warning::firstglance: could not post the pull request comment (needs permissions: pull-requests: write; forks cannot write)"
+        exit 0

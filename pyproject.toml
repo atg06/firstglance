@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "firstglance"
+version = "1.1.0"
+description = "See your repository the way a first-time visitor does: a zero-dependency audit of your README, docs and community files that catches what makes people leave - and fixes it."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "atg06" }]
+keywords = ["readme", "linter", "open-source", "github", "documentation", "repository", "audit", "cli", "developer-tools"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Documentation",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/atg06/firstglance"
+Source = "https://github.com/atg06/firstglance"
+Issues = "https://github.com/atg06/firstglance/issues"
+Changelog = "https://github.com/atg06/firstglance/blob/main/CHANGELOG.md"
+
+[project.scripts]
+firstglance = "firstglance.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = ["oz(id): feature id from ofis/spec/SPEC.md"]
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "I", "SIM"]
+ignore = ["E501", "E741", "SIM102", "SIM105", "SIM108", "SIM115", "B023"]
